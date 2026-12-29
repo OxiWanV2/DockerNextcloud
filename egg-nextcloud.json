@@ -1,0 +1,82 @@
+{
+    "_comment": "DO NOT EDIT: FILE GENERATED AUTOMATICALLY BY PTERODACTYL PANEL - PTERODACTYL.IO",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-29T14:00:00+01:00",
+    "name": "Nextcloud",
+    "author": "oxiwan@sandgame.fr",
+    "description": "Nextcloud avec PHP 8.4 et Nginx : installation signée, tâches de fond, mises à jour avec sauvegarde. Proposé par AzurHOSTS (azurhosts.com).",
+    "features": null,
+    "docker_images": {
+        "Nextcloud (PHP 8.4)": "ghcr.io/oxiwanv2/dockernextcloud:latest"
+    },
+    "file_denylist": [],
+    "startup": "/bin/bash /entrypoint.sh",
+    "config": {
+        "files": "{}",
+        "startup": "{\n    \"done\": \"Nextcloud démarré sur le port\"\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Installation et mise à jour des fichiers de Nextcloud (Pterodactyl) - AzurHOSTS\n#\n# - Premier lancement : télécharge, vérifie la signature et extrait Nextcloud.\n# - Réinstallation : remplace le code et conserve config, données et applications.\n#   La base est mise à jour au démarrage suivant.\nset -Eeuo pipefail\n\nreadonly SERVER_DIR=\"/mnt/server\"\nreadonly CURRENT=\"$SERVER_DIR/nextcloud\"\nreadonly OLD=\"$SERVER_DIR/nextcloud.ancien\"\nreadonly RELEASES=\"https://download.nextcloud.com/server/releases\"\n# Clé officielle : https://nextcloud.com/nextcloud.asc\nreadonly KEY_FPR=\"28806A878AE423A28372792ED75899B9A724937A\"\nreadonly MIN_MAJOR=31    # première version compatible avec PHP 8.4\n\ninfo() { printf '[*] %s\\n' \"$*\"; }\nok()   { printf '[✓] %s\\n' \"$*\"; }\ndie()  { printf '[!] %s\\n' \"$*\" >&2; exit 1; }\n\nSTAGE=\"\"\ncleanup() {\n    # Ne contient que des fichiers téléchargés, jamais de données du serveur.\n    [[ -z \"$STAGE\" ]] || rm -rf -- \"$STAGE\"\n}\ntrap cleanup EXIT\ntrap 'printf \"[!] Erreur inattendue (install.sh, ligne %s).\\n\" \"$LINENO\" >&2' ERR\n\n# N'installe que ce qui manque : sur une Debian en fin de vie, comme\n# ghcr.io/pterodactyl/installers:debian, une partie des paquets a disparu.\ninstall_tools() {\n    local tool packages=() log=\"/tmp/apt.log\"\n    for tool in bzip2 curl gpgv; do\n        command -v \"$tool\" >/dev/null || packages+=(\"$tool\")\n    done\n    [[ -s /etc/ssl/certs/ca-certificates.crt ]] || packages+=(ca-certificates)\n    ((${#packages[@]} > 0)) || return 0\n\n    export DEBIAN_FRONTEND=noninteractive\n    if ! { apt-get update -qq && apt-get install -y -qq --no-install-recommends \"${packages[@]}\"; } >\"$log\" 2>&1; then\n        tail -n 5 \"$log\" >&2\n        die \"Impossible d'installer : ${packages[*]}. Utilisez debian:trixie-slim comme conteneur d'installation de l'egg.\"\n    fi\n}\n\nfetch() { # url, destination\n    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \\\n        --retry 3 --retry-delay 3 --connect-timeout 20 -o \"$2\" \"$1\"\n}\n\nis_configured() { grep -Eqs \"'installed'[[:space:]]*=>[[:space:]]*true\" \"$1/config/config.php\"; }\n\n# Déplace vers le nouveau code ce que l'archive ne fournit pas (données,\n# dossiers ajoutés), puis supprime l'ancien code. Peut être relancé sans risque.\nfinish_swap() {\n    local entry name\n    shopt -s nullglob dotglob\n    for entry in \"$OLD\"/*/; do\n        entry=\"${entry%/}\"\n        name=\"${entry##*/}\"\n        case \"$name\" in ocm-provider | ocs-provider) continue ;; esac    # retirés par Nextcloud\n        if [[ \"$name\" == data && -d \"$CURRENT/data\" ]]; then\n            rmdir \"$CURRENT/data\" 2>/dev/null \\\n                || die \"nextcloud/data et nextcloud.ancien/data existent tous les deux. Fusionnez-les à la main, rien n'a été supprimé.\"\n        fi\n        [[ -e \"$CURRENT/$name\" ]] || mv -T -- \"$entry\" \"$CURRENT/$name\"\n    done\n    shopt -u nullglob dotglob\n    [[ ! -e \"$OLD/data\" ]] || die \"Les données n'ont pas pu être déplacées depuis nextcloud.ancien/data.\"\n    rm -rf -- \"$OLD\"\n}\n\n# --- Version demandée --------------------------------------------------------\n\nVERSION=\"${NEXTCLOUD_VERSION:-latest}\"\ncase \"$VERSION\" in\n    latest) ARCHIVE=\"latest.tar.bz2\" ;;\n    *)\n        if [[ \"$VERSION\" =~ ^[0-9]{2}$ ]]; then\n            ARCHIVE=\"latest-$VERSION.tar.bz2\"\n        elif [[ \"$VERSION\" =~ ^[0-9]{2}\\.[0-9]{1,2}\\.[0-9]{1,2}$ ]]; then\n            ARCHIVE=\"nextcloud-$VERSION.tar.bz2\"\n        else\n            die \"NEXTCLOUD_VERSION invalide : '$VERSION' (exemples : latest, 35, 35.0.4).\"\n        fi\n        ((${VERSION%%.*} >= MIN_MAJOR)) || die \"Nextcloud $MIN_MAJOR minimum : les versions plus anciennes ne sont pas compatibles avec PHP 8.4.\"\n        ;;\nesac\n\n# --- Reprise d'une mise à jour interrompue -----------------------------------\n\nmkdir -p \"$SERVER_DIR\"\nif [[ -d \"$OLD\" ]]; then\n    info \"Reprise de la mise à jour interrompue...\"\n    if [[ -d \"$CURRENT\" ]]; then\n        finish_swap\n    else\n        mv -T -- \"$OLD\" \"$CURRENT\"\n    fi\nfi\n\nif [[ -d \"$CURRENT\" ]] && ! is_configured \"$CURRENT\"; then\n    if [[ -n \"$(find \"$CURRENT/data\" -mindepth 1 -print -quit 2>/dev/null)\" ]]; then\n        die \"nextcloud/data contient des fichiers, mais config/config.php est absent ou incomplet. Restaurez-le ou déplacez les données : rien n'a été modifié.\"\n    fi\nfi\n\n# --- Téléchargement et vérification ------------------------------------------\n\ninfo \"Préparation...\"\ninstall_tools\n\n# Dans le dossier du serveur : le /tmp de Wings est trop petit pour l'archive.\nSTAGE=$(mktemp -d \"$SERVER_DIR/.installation.XXXXXX\")\n\ninfo \"Téléchargement de Nextcloud ($VERSION)...\"\nfetch \"$RELEASES/$ARCHIVE\" \"$STAGE/nextcloud.tar.bz2\" \\\n    || die \"Téléchargement impossible. Vérifiez que la version '$VERSION' existe.\"\nfetch \"$RELEASES/$ARCHIVE.asc\" \"$STAGE/nextcloud.tar.bz2.asc\" \\\n    || die \"Signature introuvable, installation annulée.\"\n\ninfo \"Vérification de la signature...\"\nfetch \"https://nextcloud.com/nextcloud.asc\" \"$STAGE/key.asc\" \\\n    || fetch \"https://keys.openpgp.org/vks/v1/by-fingerprint/$KEY_FPR\" \"$STAGE/key.asc\" \\\n    || die \"Clé de signature de Nextcloud inaccessible.\"\n# gpgv attend une clé binaire : on retire l'enveloppe texte autour du base64.\nsed -e '1,/^[[:space:]]*$/d' -e '/^[=-]/,$d' \"$STAGE/key.asc\" | base64 -d >\"$STAGE/key.gpg\" \\\n    || die \"Clé de signature illisible.\"\nSIGNATURE=$(gpgv --keyring \"$STAGE/key.gpg\" --status-fd 1 \"$STAGE/nextcloud.tar.bz2.asc\" \"$STAGE/nextcloud.tar.bz2\" 2>/dev/null) \\\n    || die \"Signature invalide : archive corrompue ou modifiée, installation annulée.\"\ngrep -Eq \"^\\[GNUPG:\\] VALIDSIG .*$KEY_FPR\\$\" <<<\"$SIGNATURE\" \\\n    || die \"Archive signée par une clé inconnue, installation annulée.\"\nok \"Signature officielle valide.\"\n\ninfo \"Extraction...\"\ntar -xjf \"$STAGE/nextcloud.tar.bz2\" -C \"$STAGE\" --no-same-owner\nrm -f \"$STAGE/nextcloud.tar.bz2\"\nNEW=\"$STAGE/nextcloud\"\n[[ -f \"$NEW/occ\" && -f \"$NEW/version.php\" ]] || die \"Archive incomplète.\"\n\nNEW_VERSION=$(sed -nE 's/^\\$OC_Version = (\\[|array\\()([0-9, ]+)(\\]|\\));.*/\\2/p' \"$NEW/version.php\" | tr -d ' ' | tr ',' '.')\n[[ \"$NEW_VERSION\" =~ ^[0-9]+(\\.[0-9]+){3}$ ]] || die \"Version de l'archive illisible.\"\n\n# --- Mise en place -----------------------------------------------------------\n\nif [[ -d \"$CURRENT\" ]] && is_configured \"$CURRENT\"; then\n    INSTALLED=$(sed -nE \"s/^[[:space:]]*'version'[[:space:]]*=>[[:space:]]*'([0-9.]+)',.*/\\1/p\" \"$CURRENT/config/config.php\" | head -n1)\n    [[ \"$INSTALLED\" =~ ^[0-9]+(\\.[0-9]+){3}$ ]] || die \"Version installée illisible dans config/config.php, rien n'a été modifié.\"\n\n    if [[ \"$(printf '%s\\n' \"$INSTALLED\" \"$NEW_VERSION\" | sort -V | head -n1)\" != \"$INSTALLED\" ]]; then\n        die \"Nextcloud $INSTALLED est installé : revenir à $NEW_VERSION est impossible. Rien n'a été modifié.\"\n    fi\n    NEXT_MAJOR=$((${INSTALLED%%.*} + 1))\n    if ((${NEW_VERSION%%.*} > NEXT_MAJOR)); then\n        die \"Nextcloud se met à jour une version majeure à la fois. Réglez NEXTCLOUD_VERSION sur $NEXT_MAJOR, réinstallez, démarrez le serveur, puis recommencez. Rien n'a été modifié.\"\n    fi\n\n    info \"Mise à jour des fichiers : $INSTALLED -> $NEW_VERSION\"\n    shopt -s nullglob\n    for file in \"$CURRENT\"/config/*; do\n        [[ \"${file##*/}\" == config.sample.php ]] || cp -a -- \"$file\" \"$NEW/config/\"\n    done\n    for parent in apps themes; do\n        for dir in \"$CURRENT/$parent\"/*/; do\n            dir=\"${dir%/}\"\n            [[ -e \"$NEW/$parent/${dir##*/}\" ]] || cp -a -- \"$dir\" \"$NEW/$parent/\"\n        done\n    done\n    shopt -u nullglob\n\n    mv -T -- \"$CURRENT\" \"$OLD\"\n    mv -T -- \"$NEW\" \"$CURRENT\"\n    finish_swap\n    ok \"Fichiers mis à jour. Démarrez le serveur pour mettre à jour la base.\"\nelse\n    # Jamais configuré et sans données : seul du code est remplacé.\n    rm -rf -- \"$CURRENT\"\n    mv -T -- \"$NEW\" \"$CURRENT\"\n    ok \"Nextcloud $NEW_VERSION est prêt. Démarrez le serveur pour finaliser l'installation.\"\nfi\n",
+            "container": "debian:trixie-slim",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Version de Nextcloud",
+            "description": "Version installée : latest, une version majeure (35) ou une version précise (35.0.4). Réinstaller le serveur applique ce choix en gardant les données. Une seule version majeure à la fois.",
+            "env_variable": "NEXTCLOUD_VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:10|regex:/^[a-z0-9.]+$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Domaines de confiance",
+            "description": "Domaines qui donnent accès à Nextcloud, séparés par des virgules. Exemple : cloud.example.com, *.example.com",
+            "env_variable": "TRUSTED_DOMAIN",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:1000",
+            "field_type": "text"
+        },
+        {
+            "name": "Proxys de confiance",
+            "description": "IP ou CIDR du reverse proxy, séparés par des virgules. Nécessaire pour le HTTPS derrière un proxy.",
+            "env_variable": "TRUSTED_PROXIES",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:1000",
+            "field_type": "text"
+        },
+        {
+            "name": "Taille maximale d'envoi",
+            "description": "Taille maximale d'un fichier envoyé, en M ou G. Exemples : 512M, 10G",
+            "env_variable": "UPLOAD_LIMIT",
+            "default_value": "10G",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:7|regex:/^[1-9][0-9]*[MG]$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Mode débogage",
+            "description": "1 affiche le détail des commandes au démarrage, 0 le masque.",
+            "env_variable": "DEBUG",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|boolean",
+            "field_type": "text"
+        }
+    ]
+}

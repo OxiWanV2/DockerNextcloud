@@ -1,0 +1,2 @@
+# Les scripts en CRLF ne s'exécutent pas sous Linux.
+* text=auto eol=lf

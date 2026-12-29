@@ -55,12 +55,21 @@ foreach ([getenv('SERVER_IP') ?: 'localhost', ...envList('TRUSTED_DOMAIN')] as $
 }
 $domains = array_values(array_unique($domains));
 
+// Les domaines absents du panel mais présents dans config.php sont conservés :
+// ils ont pu être ajoutés à la main. "egg_trusted_domains" retient ceux que l'egg
+// a posés, pour pouvoir les retirer quand ils disparaissent de TRUSTED_DOMAIN.
+$ip = strtolower(getenv('SERVER_IP') ?: 'localhost');
 $port = getenv('SERVER_PORT');
-foreach ((array)($CONFIG['trusted_domains'] ?? []) as $old) {
-	$known = in_array($old, $domains, true) || in_array(preg_replace("/:$port$/", '', (string)$old), $domains, true);
-	if (!$known && !preg_match('/^localhost(?::\d+)?$/', (string)$old)) {
-		warn("Domaine retiré, car absent de TRUSTED_DOMAIN : $old");
-	}
+$known = [...$domains, ...(array)($CONFIG['egg_trusted_domains'] ?? []), "$ip:$port", 'localhost', "localhost:$port"];
+$manual = array_values(array_filter(
+	(array)($CONFIG['trusted_domains'] ?? []),
+	fn ($domain) => is_string($domain) && !in_array(strtolower($domain), $known, true),
+));
+if ($manual !== []) {
+	fwrite(STDERR, '[*] Domaines conservés depuis config.php : ' . implode(', ', $manual) . PHP_EOL);
+}
+if (in_array('*', $manual, true)) {
+	warn('« * » accepte n\'importe quel domaine, ce qui est risqué. Mettez vos domaines dans TRUSTED_DOMAIN, puis retirez « * » de config.php.');
 }
 
 $proxies = [];
@@ -73,7 +82,8 @@ foreach (envList('TRUSTED_PROXIES') as $entry) {
 }
 
 $system = [
-	'trusted_domains' => $domains,
+	'trusted_domains' => [...$domains, ...$manual],
+	'egg_trusted_domains' => $domains,
 	'memcache.local' => '\\OC\\Memcache\\APCu',
 	'log_type' => 'file',
 	'logfile' => '/home/container/nextcloud.log',

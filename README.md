@@ -3,7 +3,7 @@
 Image Docker et egg Pterodactyl pour héberger Nextcloud, basés sur Alpine Linux 3.25, PHP 8.4 et Nginx. Proposé par [AzurHOSTS](https://azurhosts.com).
 
 - Image : `ghcr.io/oxiwanv2/dockernextcloud:latest`
-- Nextcloud 31 et plus récent (les versions encore maintenues sont conseillées)
+- Nextcloud 28 et plus récent. PHP 8.4 est utilisé à partir de Nextcloud 31, PHP 8.3 avant
 
 ## Installation sur Pterodactyl
 
@@ -26,7 +26,7 @@ Si l'egg existe déjà dans le panel, mettre `debian:trixie-slim` comme conteneu
 
 `SERVER_PORT`, `SERVER_IP` et `SERVER_MEMORY` sont fournis par Pterodactyl. Le nombre de processus PHP est calculé à partir de la mémoire du serveur.
 
-`TRUSTED_DOMAIN` fait référence : un domaine ajouté à la main dans `config.php` est retiré au démarrage, avec un message dans la console.
+Un domaine retiré de `TRUSTED_DOMAIN` est retiré de Nextcloud au démarrage suivant. Ceux ajoutés à la main dans `config.php` sont conservés et affichés dans la console.
 
 ## HTTPS derrière un reverse proxy
 

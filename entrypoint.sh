@@ -19,6 +19,7 @@ readonly LOG_MAX_BYTES=$((10 * 1024 * 1024))
 readonly TEMPLATES="/opt/nextcloud"
 export NC_TMP_DIR="$BASE_DIR/.tmp"
 
+PHP="php84" PHP_FPM="php-fpm84"
 NGINX_PID="" FPM_PID="" CRON_PID=""
 
 info() { printf '[*] %s\n' "$*"; }
@@ -87,7 +88,7 @@ fi
 
 # --- Outils ------------------------------------------------------------------
 
-occ() { php "$NC_DIR/occ" --no-warnings --no-ansi "$@"; }
+occ() { "$PHP" "$NC_DIR/occ" --no-warnings --no-ansi "$@"; }
 
 # Masque la sortie, sauf en cas d'échec ou en mode DEBUG.
 quiet() {
@@ -117,12 +118,23 @@ with_progress() { # libellé, commande...
     return "$code"
 }
 
+# Nextcloud 28 à 30 ne fonctionne pas avec PHP 8.4.
+select_php() {
+    local major
+    major=$(sed -nE 's/^\$OC_Version = (\[|array\()([0-9]+),.*/\2/p' "$NC_DIR/version.php")
+    [[ "$major" =~ ^[0-9]+$ ]] || die "Version de Nextcloud illisible dans nextcloud/version.php."
+    if ((major <= 30)); then
+        PHP="php83" PHP_FPM="php-fpm83"
+        warn "Nextcloud $major ne reçoit plus de correctifs de sécurité. Mettez-le à jour : NEXTCLOUD_VERSION=$((major + 1)), puis réinstallez."
+    fi
+}
+
 config_value() { # clé de config.php
-    php -r '$CONFIG = []; include $argv[1]; echo $CONFIG[$argv[2]] ?? "";' "$CONFIG_FILE" "$1"
+    "$PHP" -r '$CONFIG = []; include $argv[1]; echo $CONFIG[$argv[2]] ?? "";' "$CONFIG_FILE" "$1"
 }
 
 status_value() { # clé de "occ status"
-    php -r '$v = json_decode($argv[1], true)[$argv[2]] ?? ""; echo is_bool($v) ? var_export($v, true) : $v;' \
+    "$PHP" -r '$v = json_decode($argv[1], true)[$argv[2]] ?? ""; echo is_bool($v) ? var_export($v, true) : $v;' \
         "$NC_STATUS" "$1"
 }
 
@@ -183,7 +195,7 @@ ask_admin() {
 
 generate_admin() {
     ADMIN_USER="${DEFAULT_ADMIN_USER}"
-    ADMIN_PASS=$(php -r 'echo bin2hex(random_bytes(16));')
+    ADMIN_PASS=$("$PHP" -r 'echo bin2hex(random_bytes(16));')
     (umask 077 && cat >"$CREDENTIALS" <<TXT
 Compte administrateur Nextcloud
 Utilisateur  : $ADMIN_USER
@@ -285,7 +297,7 @@ upgrade() {
 
 apply_nextcloud_config() {
     local json="/tmp/nextcloud-config.json"
-    php "$TEMPLATES/system-config.php" "$CONFIG_FILE" >"$json" \
+    "$PHP" "$TEMPLATES/system-config.php" "$CONFIG_FILE" >"$json" \
         || die "Impossible de générer la configuration de Nextcloud."
     quiet occ config:import "$json" \
         || die "Impossible d'appliquer la configuration de Nextcloud."
@@ -325,7 +337,7 @@ cron_loop() {
     while true; do
         sleep "$delay" & child=$!
         wait "$child" || true
-        php -f "$NC_DIR/cron.php" >/dev/null 2>>"$LOG_FPM" & child=$!
+        "$PHP" -f "$NC_DIR/cron.php" >/dev/null 2>>"$LOG_FPM" & child=$!
         wait "$child" || true
         rotate_logs || true
         delay=300
@@ -353,11 +365,11 @@ wait_ready() {
 }
 
 start_services() {
-    quiet php-fpm84 -t -y /tmp/php-fpm.conf || die "Configuration PHP-FPM invalide."
+    quiet "$PHP_FPM" -t -y /tmp/php-fpm.conf || die "Configuration PHP-FPM invalide."
     quiet nginx -t -e stderr -c /tmp/nginx.conf || die "Configuration nginx invalide."
 
     rm -f /tmp/php-fpm.sock
-    php-fpm84 -F -y /tmp/php-fpm.conf </dev/null >>"$LOG_FPM" 2>&1 & FPM_PID=$!
+    "$PHP_FPM" -F -y /tmp/php-fpm.conf </dev/null >>"$LOG_FPM" 2>&1 & FPM_PID=$!
     if wait_fpm; then
         nginx -e "$LOG_NGINX" -c /tmp/nginx.conf -g 'daemon off;' </dev/null & NGINX_PID=$!
     fi
@@ -382,6 +394,7 @@ rm -rf -- "$NC_TMP_DIR"
 mkdir -p "$NC_TMP_DIR"
 rotate_logs
 
+select_php
 read_status
 NEW_INSTALL=false
 if [[ "$(status_value installed)" != true || -f "$INSTALL_MARKER" ]]; then

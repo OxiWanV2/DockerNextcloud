@@ -12,7 +12,7 @@ readonly OLD="$SERVER_DIR/nextcloud.ancien"
 readonly RELEASES="https://download.nextcloud.com/server/releases"
 # Clé officielle : https://nextcloud.com/nextcloud.asc
 readonly KEY_FPR="28806A878AE423A28372792ED75899B9A724937A"
-readonly MIN_MAJOR=31    # première version compatible avec PHP 8.4
+readonly MIN_MAJOR=28    # première version compatible avec PHP 8.3
 
 info() { printf '[*] %s\n' "$*"; }
 ok()   { printf '[✓] %s\n' "$*"; }
@@ -83,7 +83,7 @@ case "$VERSION" in
         else
             die "NEXTCLOUD_VERSION invalide : '$VERSION' (exemples : latest, 35, 35.0.4)."
         fi
-        ((${VERSION%%.*} >= MIN_MAJOR)) || die "Nextcloud $MIN_MAJOR minimum : les versions plus anciennes ne sont pas compatibles avec PHP 8.4."
+        ((${VERSION%%.*} >= MIN_MAJOR)) || die "Nextcloud $MIN_MAJOR minimum : les versions plus anciennes ne sont pas compatibles avec PHP 8.3."
         ;;
 esac
 

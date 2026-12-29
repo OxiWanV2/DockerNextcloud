@@ -89,4 +89,4 @@ jq --indent 4 --rawfile s install.sh '.scripts.installation.script = $s' egg-nex
 | `egg-nextcloud.json` | Egg à importer dans le panel |
 | `install.sh` | Script d'installation et de mise à jour, exécuté par le panel |
 | `entrypoint.sh` | Démarrage, supervision et arrêt des services |
-| `conf/` | Modèles Nginx et PHP-FPM, réglages PHP, configuration Nextcloud |
+| `conf/` | Modèles Nginx et PHP-FPM, réglages PHP, configuration Nextcloud, contournement NFS (`nocopy.c`) |

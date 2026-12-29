@@ -107,8 +107,13 @@ with_progress() { # libellé, commande...
     shift
     (
         trap - ERR
+        warned=false
         while sleep 15; do
             info "$label en cours depuis $((SECONDS - start)) s, ne redémarrez pas le serveur."
+            if ! $warned && ((SECONDS - start >= 300)); then
+                warn "C'est anormalement long : le stockage du serveur est peut-être bloqué. Contactez le support."
+                warned=true
+            fi
         done
     ) &
     ticker=$!
@@ -209,7 +214,7 @@ TXT
 # SQLite force environ 1200 écritures immédiates pendant l'installation, ce qui
 # prend des minutes sur un HDD. Elles sont regroupées ici, sans risque : tant que
 # INSTALL_MARKER existe, une installation coupée est reprise à zéro.
-occ_fast() { LD_PRELOAD=/usr/lib/libeatmydata.so occ "$@"; }
+occ_fast() { LD_PRELOAD="/usr/lib/libeatmydata.so ${LD_PRELOAD:-}" occ "$@"; }
 
 run_install() {
     # Le mot de passe passe par stdin pour ne pas apparaître dans la liste des processus.
@@ -251,7 +256,10 @@ first_install() {
 
     start=$SECONDS
     info "Installation de Nextcloud..."
-    if ! with_progress "Installation" run_install; then
+    # En arrière-plan pour que le bouton Stop agisse tout de suite : le prochain
+    # démarrage reprendra l'installation à zéro.
+    with_progress "Installation" run_install &
+    if ! wait $!; then
         clean_failed_install
         die "Échec de l'installation."
     fi

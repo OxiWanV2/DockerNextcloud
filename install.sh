@@ -48,6 +48,9 @@ fetch() { # url, destination
         --retry 3 --retry-delay 3 --connect-timeout 20 -o "$2" "$1"
 }
 
+# --reflink=never : la copie côté serveur peut se bloquer sur un volume NFS 4.2.
+copy() { cp -a --reflink=never -- "$1" "$2"; }
+
 is_configured() { grep -Eqs "'installed'[[:space:]]*=>[[:space:]]*true" "$1/config/config.php"; }
 
 # Déplace vers le nouveau code ce que l'archive ne fournit pas (données,
@@ -158,12 +161,12 @@ if [[ -d "$CURRENT" ]] && is_configured "$CURRENT"; then
     info "Mise à jour des fichiers : $INSTALLED -> $NEW_VERSION"
     shopt -s nullglob
     for file in "$CURRENT"/config/*; do
-        [[ "${file##*/}" == config.sample.php ]] || cp -a -- "$file" "$NEW/config/"
+        [[ "${file##*/}" == config.sample.php ]] || copy "$file" "$NEW/config/"
     done
     for parent in apps themes; do
         for dir in "$CURRENT/$parent"/*/; do
             dir="${dir%/}"
-            [[ -e "$NEW/$parent/${dir##*/}" ]] || cp -a -- "$dir" "$NEW/$parent/"
+            [[ -e "$NEW/$parent/${dir##*/}" ]] || copy "$dir" "$NEW/$parent/"
         done
     done
     shopt -u nullglob

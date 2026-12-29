@@ -1,3 +1,8 @@
+FROM alpine:3.25 AS nocopy
+RUN apk add --no-cache gcc musl-dev
+COPY conf/nocopy.c /nocopy.c
+RUN gcc -shared -fPIC -Os -s -Wall -Werror -o /nocopy.so /nocopy.c
+
 FROM alpine:3.25
 
 LABEL org.opencontainers.image.title="Nextcloud pour Pterodactyl" \
@@ -91,6 +96,7 @@ RUN apk upgrade --no-cache \
 COPY conf/php.ini /etc/php84/conf.d/99-nextcloud.ini
 COPY conf/php.ini /etc/php83/conf.d/99-nextcloud.ini
 COPY conf/nginx.conf conf/php-fpm.conf conf/system-config.php /opt/nextcloud/
+COPY --from=nocopy /nocopy.so /usr/local/lib/nocopy.so
 COPY entrypoint.sh /entrypoint.sh
 
 # Un fichier enregistré en CRLF (Windows) empêcherait le conteneur de démarrer.
@@ -100,6 +106,8 @@ RUN sed -i 's/\r$//' /entrypoint.sh /opt/nextcloud/* /etc/php8[34]/conf.d/99-nex
 
 USER container
 ENV USER=container HOME=/home/container
+# Évite un blocage sur les volumes NFS 4.2, voir conf/nocopy.c.
+ENV LD_PRELOAD=/usr/local/lib/nocopy.so
 WORKDIR /home/container
 
 STOPSIGNAL SIGTERM
